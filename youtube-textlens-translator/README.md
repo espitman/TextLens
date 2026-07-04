@@ -25,7 +25,7 @@ It is built with Electron and packaged as a ready-to-run macOS DMG. End users do
 
 ## Install Experimental macOS App
 
-1. Download `YouTube-TextLens-Translator-0.1.1-macOS.dmg` from the GitHub release.
+1. Download `YouTube-TextLens-Translator-0.1.2-macOS.dmg` from the GitHub release.
 2. Open the DMG.
 3. Drag `YouTube TextLens Translator.app` into `Applications`.
 4. Right-click the app and choose **Open**.
@@ -66,7 +66,7 @@ Package a ready-to-run macOS app from the repository root:
 Output:
 
 ```text
-dist/YouTube-TextLens-Translator-0.1.1-macOS.dmg
+dist/YouTube-TextLens-Translator-0.1.2-macOS.dmg
 ```
 
 ## Privacy

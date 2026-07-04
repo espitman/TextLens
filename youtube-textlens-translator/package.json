@@ -1,6 +1,6 @@
 {
   "name": "youtube-textlens-translator",
-  "version": "1.0.0",
+  "version": "0.1.2",
   "description": "Subtitles Translator using Gemini / OpenRouter API",
   "main": "main.js",
   "scripts": {

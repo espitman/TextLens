@@ -5,47 +5,31 @@
  * Each block: { index: number, time: string, text: string }
  */
 function parseSRT(content) {
-  // Normalize line endings
-  const lines = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
-  const blocks = [];
-  let currentBlock = null;
-  
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
-    
-    // Check if line is a number (starts a new block)
-    if (/^\d+$/.test(line)) {
-      if (currentBlock && currentBlock.time) {
-        blocks.push({
-          index: currentBlock.index,
-          time: currentBlock.time,
-          text: currentBlock.textLines.join(' ').trim()
-        });
-      }
-      currentBlock = {
-        index: parseInt(line, 10),
-        time: '',
-        textLines: []
+  const normalized = content
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/^WEBVTT[^\n]*(?:\n\n)?/i, '');
+
+  return normalized
+    .split(/\n\s*\n/)
+    .map((rawBlock) => rawBlock.split('\n').map((line) => line.trim()).filter(Boolean))
+    .map((lines, fallbackIndex) => {
+      const timeLineIndex = lines.findIndex((line) => line.includes('-->'));
+      if (timeLineIndex < 0) return null;
+
+      const rawIndex = lines.slice(0, timeLineIndex).find((line) => /^\d+$/.test(line));
+      const index = rawIndex ? parseInt(rawIndex, 10) : fallbackIndex + 1;
+      const textLines = lines.slice(timeLineIndex + 1);
+
+      return {
+        index,
+        time: lines[timeLineIndex],
+        text: textLines.join(' ').replace(/\s+/g, ' ').trim(),
+        textLines
       };
-    } else if (currentBlock && line.includes('-->')) {
-      currentBlock.time = line;
-    } else if (currentBlock && currentBlock.time) {
-      if (line !== '') {
-        currentBlock.textLines.push(line);
-      }
-    }
-  }
-  
-  // Push the final block
-  if (currentBlock && currentBlock.time) {
-    blocks.push({
-      index: currentBlock.index,
-      time: currentBlock.time,
-      text: currentBlock.textLines.join(' ').trim()
-    });
-  }
-  
-  return blocks;
+    })
+    .filter(Boolean);
 }
 
 /**
@@ -69,6 +53,8 @@ function formatPrompt(chunk) {
 Maintain the exact index prefix and structure. Do NOT add notes, explanations, or change the indexes.
 Return exactly ${chunk.length} translated lines. Every requested index must appear exactly once.
 Translate every line to Persian. Do not leave any English sentence untranslated.
+Do not copy the English source unless it is a proper noun, brand, URL, or technical token that should remain unchanged.
+Do not add Markdown, comments, notes, apologies, summaries, or explanations.
 Keep special tags like [Music] or [Applause] in their appropriate Persian equivalents (e.g. [موسیقی] or [تشویق]).
 Correct any clear speech-to-text spelling/names errors (e.g. edit names of players or teams if they are obviously misspelled in the English transcript).
 
@@ -102,9 +88,14 @@ async function callOpenAICompatibleAPI(baseURL, apiKey, modelName, prompt) {
     body: JSON.stringify({
       model: modelName,
       messages: [
+        {
+          role: 'system',
+          content: 'Return only indexed Persian subtitle lines. No explanations, no Markdown, no omitted indexes.'
+        },
         { role: 'user', content: prompt }
       ],
-      temperature: 0.2
+      temperature: 0,
+      max_tokens: 4096
     })
   });
   
@@ -125,12 +116,20 @@ async function callOpenAICompatibleAPI(baseURL, apiKey, modelName, prompt) {
  * Parses the translated response and maps indexes to their Persian translations.
  */
 function parseTranslationResponse(responseText, progressMap, allowedIndexes = null) {
+  const parsed = parseTranslationResponseToMap(responseText, allowedIndexes);
+  for (const [index, text] of parsed.entries()) {
+    progressMap[index] = text;
+  }
+
+  return parsed.size;
+}
+
+function parseTranslationResponseToMap(responseText, allowedIndexes = null) {
   const lines = responseText.split('\n');
   const allowed = allowedIndexes ? new Set(allowedIndexes) : null;
   const parsed = new Map();
   let currentIndex = null;
   let currentText = [];
-  let count = 0;
 
   const normalizeDigits = (value) => String(value)
     .replace(/[۰-۹]/g, (digit) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(digit))
@@ -165,16 +164,83 @@ function parseTranslationResponse(responseText, progressMap, allowedIndexes = nu
   }
   flush();
 
-  for (const [index, text] of parsed.entries()) {
-    progressMap[index] = text;
-    count++;
-  }
-
-  return count;
+  return parsed;
 }
 
 function missingTranslations(blocks, progressMap) {
   return blocks.filter((block) => !String(progressMap[block.index] || '').trim());
+}
+
+function hasPersianLetter(text) {
+  return /[\u0600-\u06FF]/.test(text);
+}
+
+function latinLetterCount(text) {
+  return (String(text).match(/[A-Za-z]/g) || []).length;
+}
+
+function persianLetterCount(text) {
+  return (String(text).match(/[\u0600-\u06FF]/g) || []).length;
+}
+
+function containsModelMeta(text) {
+  return /\b(note|translation|translated|subtitle|subtitles|persian|farsi|here are|i['’]?ve|i have|apolog|sorry|markdown)\b/i.test(text)
+    || /\*\*|```/.test(text);
+}
+
+function isLikelyUntranslated(sourceText, translatedText) {
+  const source = String(sourceText || '').trim();
+  const text = String(translatedText || '').trim();
+  if (!text) return true;
+  if (containsModelMeta(text)) return true;
+  if (!hasPersianLetter(text)) {
+    return latinLetterCount(source) > 8 || latinLetterCount(text) > 8;
+  }
+
+  const latin = latinLetterCount(text);
+  const persian = persianLetterCount(text);
+  return latin > 24 && latin > persian * 0.75;
+}
+
+function findInvalidTranslations(blocks, progressMap) {
+  return blocks.filter((block) => isLikelyUntranslated(block.text, progressMap[block.index]));
+}
+
+function validateTranslationMap(blocks, translatedMap) {
+  const issues = [];
+  const seen = new Set();
+
+  for (const block of blocks) {
+    const text = translatedMap && typeof translatedMap.get === 'function'
+      ? translatedMap.get(block.index)
+      : translatedMap[block.index];
+
+    if (seen.has(block.index)) {
+      issues.push({ block, reason: 'duplicate-index' });
+    }
+    seen.add(block.index);
+
+    if (!String(text || '').trim()) {
+      issues.push({ block, reason: 'missing' });
+    } else if (isLikelyUntranslated(block.text, text)) {
+      issues.push({ block, reason: 'invalid-or-untranslated' });
+    }
+  }
+
+  return issues;
+}
+
+function commitTranslations(progressMap, translatedMap) {
+  for (const [index, text] of translatedMap.entries()) {
+    progressMap[index] = text;
+  }
+}
+
+function summarizeIssues(issues, limit = 12) {
+  return issues
+    .slice(0, limit)
+    .map((issue) => `${issue.block.index} (${issue.reason})`)
+    .join(', ');
 }
 
 /**
@@ -199,6 +265,11 @@ window.SubtitleTranslator = {
   formatPrompt,
   callOpenAICompatibleAPI,
   parseTranslationResponse,
+  parseTranslationResponseToMap,
   missingTranslations,
+  findInvalidTranslations,
+  validateTranslationMap,
+  commitTranslations,
+  summarizeIssues,
   compileSRT
 };

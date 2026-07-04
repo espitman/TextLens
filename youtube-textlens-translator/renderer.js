@@ -68,6 +68,7 @@ let shouldCancel = false;
 let subtitleToRunId = 0;
 let subtitleToAutomationRunning = false;
 let subtitleToCurrentVideoId = '';
+const TRANSLATION_CHUNK_SIZE = 15;
 
 // API Models configuration with pricing (per 1M tokens in USD)
 const modelsMap = {
@@ -201,7 +202,7 @@ function updateFileInfo() {
   if (!loadedFile || !parsedBlocks.length) return;
   
   const concurrency = parseInt(concurrencySlider.value, 10);
-  const totalChunks = Math.ceil(parsedBlocks.length / 30);
+  const totalChunks = Math.ceil(parsedBlocks.length / TRANSLATION_CHUNK_SIZE);
   const estimatedSeconds = Math.ceil((totalChunks / concurrency) * 3.5);
   
   // Cost Calculation
@@ -333,6 +334,7 @@ async function startTranslation() {
   // UI setup
   startBtn.style.display = 'none';
   resetBtn.style.display = 'inline-flex';
+  resetBtn.disabled = false;
   resetBtn.textContent = 'Cancel';
   progressContainer.style.display = 'flex';
   successBox.style.display = 'none';
@@ -342,7 +344,7 @@ async function startTranslation() {
   logOutput.textContent = '';
   previewOutput.textContent = '';
   
-  const chunks = window.SubtitleTranslator.chunkBlocks(parsedBlocks, 30);
+  const chunks = window.SubtitleTranslator.chunkBlocks(parsedBlocks, TRANSLATION_CHUNK_SIZE);
   const totalChunks = chunks.length;
   let completedChunks = 0;
   
@@ -353,6 +355,20 @@ async function startTranslation() {
 
   // Queue state
   let chunkIdx = 0;
+
+  async function translateChunk(chunk) {
+    const prompt = window.SubtitleTranslator.formatPrompt(chunk);
+    const expectedIndexes = chunk.map(block => block.index);
+    const responseText = await window.SubtitleTranslator.callOpenAICompatibleAPI(baseURL, apiKey, model, prompt);
+    const parsedMap = window.SubtitleTranslator.parseTranslationResponseToMap(responseText, expectedIndexes);
+    const issues = window.SubtitleTranslator.validateTranslationMap(chunk, parsedMap);
+
+    if (issues.length > 0) {
+      throw new Error(`Invalid output for ${issues.length}/${chunk.length} lines: ${window.SubtitleTranslator.summarizeIssues(issues)}`);
+    }
+
+    return parsedMap;
+  }
   
   // Worker function
   async function worker(workerId) {
@@ -364,25 +380,18 @@ async function startTranslation() {
       
       appendLog(`[Worker ${workerId}] Translating blocks ${startB}–${endB}...`);
       
-      const prompt = window.SubtitleTranslator.formatPrompt(chunk);
       let success = false;
       let retries = 3;
       
       while (retries > 0 && !success && !shouldCancel) {
         try {
-          const responseText = await window.SubtitleTranslator.callOpenAICompatibleAPI(baseURL, apiKey, model, prompt);
-          
-          const expectedIndexes = chunk.map(block => block.index);
-          const parsedCount = window.SubtitleTranslator.parseTranslationResponse(responseText, translationProgress, expectedIndexes);
-          const missing = window.SubtitleTranslator.missingTranslations(chunk, translationProgress);
-          if (missing.length > 0) {
-            throw new Error(`Model omitted ${missing.length}/${chunk.length} lines: ${missing.map(block => block.index).join(', ')}`);
-          }
+          const parsedMap = await translateChunk(chunk);
+          window.SubtitleTranslator.commitTranslations(translationProgress, parsedMap);
 
           success = true;
           completedChunks++;
           
-          appendLog(`[Worker ${workerId}] Completed blocks ${startB}–${endB} (${parsedCount}/${chunk.length} blocks success).`);
+          appendLog(`[Worker ${workerId}] Completed blocks ${startB}–${endB} (${parsedMap.size}/${chunk.length} blocks success).`);
           
           // Show some translation in preview box
           updatePreview();
@@ -417,12 +426,12 @@ async function startTranslation() {
   await Promise.all(workers);
 
   if (!shouldCancel) {
-    let missingBlocks = window.SubtitleTranslator.missingTranslations(parsedBlocks, translationProgress);
-    if (missingBlocks.length > 0) {
-      appendLog(`\nRepair pass: ${missingBlocks.length} untranslated blocks remain. Retrying in smaller chunks...`);
+    let problemBlocks = window.SubtitleTranslator.findInvalidTranslations(parsedBlocks, translationProgress);
+    if (problemBlocks.length > 0) {
+      appendLog(`\nRepair pass: ${problemBlocks.length} missing or invalid blocks remain. Retrying in smaller chunks...`);
 
-      for (let pass = 1; pass <= 3 && missingBlocks.length > 0 && !shouldCancel; pass++) {
-        const repairChunks = window.SubtitleTranslator.chunkBlocks(missingBlocks, pass === 3 ? 1 : 8);
+      for (let pass = 1; pass <= 4 && problemBlocks.length > 0 && !shouldCancel; pass++) {
+        const repairChunks = window.SubtitleTranslator.chunkBlocks(problemBlocks, pass >= 3 ? 1 : 5);
 
         for (const repairChunk of repairChunks) {
           if (shouldCancel) break;
@@ -431,17 +440,15 @@ async function startTranslation() {
           appendLog(`[Repair ${pass}] Translating missing blocks ${startB}–${endB}...`);
 
           try {
-            const repairPrompt = window.SubtitleTranslator.formatPrompt(repairChunk);
-            const responseText = await window.SubtitleTranslator.callOpenAICompatibleAPI(baseURL, apiKey, model, repairPrompt);
-            const expectedIndexes = repairChunk.map(block => block.index);
-            window.SubtitleTranslator.parseTranslationResponse(responseText, translationProgress, expectedIndexes);
+            const parsedMap = await translateChunk(repairChunk);
+            window.SubtitleTranslator.commitTranslations(translationProgress, parsedMap);
             updatePreview();
           } catch (err) {
             appendLog(`[Repair ${pass}] Error on ${startB}–${endB}: ${err.message}`);
           }
         }
 
-        missingBlocks = window.SubtitleTranslator.missingTranslations(parsedBlocks, translationProgress);
+        problemBlocks = window.SubtitleTranslator.findInvalidTranslations(parsedBlocks, translationProgress);
       }
     }
   }
@@ -457,11 +464,13 @@ async function startTranslation() {
     return;
   }
   
-  const finalMissing = window.SubtitleTranslator.missingTranslations(parsedBlocks, translationProgress);
-  if (finalMissing.length > 0) {
+  const finalIssues = window.SubtitleTranslator.findInvalidTranslations(parsedBlocks, translationProgress);
+  if (finalIssues.length > 0) {
     statusBadge.className = 'status-badge';
     statusBadge.textContent = 'Needs review';
-    appendLog(`\nTranslation finished with ${finalMissing.length} untranslated blocks. The saved file will leave those cues blank instead of English.`);
+    appendLog(`\nTranslation stopped with ${finalIssues.length} missing or invalid blocks. Fix these before saving: ${finalIssues.slice(0, 20).map(block => block.index).join(', ')}`);
+    startBtn.style.display = 'inline-flex';
+    return;
   } else {
     statusBadge.className = 'status-badge';
     statusBadge.textContent = 'Done';
@@ -510,6 +519,12 @@ resetBtn.addEventListener('click', () => {
 
 saveBtn.addEventListener('click', async () => {
   if (!loadedFile) return;
+
+  const finalIssues = window.SubtitleTranslator.findInvalidTranslations(parsedBlocks, translationProgress);
+  if (finalIssues.length > 0) {
+    alert(`Cannot save yet. ${finalIssues.length} subtitle blocks are missing, invalid, or still untranslated.`);
+    return;
+  }
   
   // Compile SRT
   const finalSrtContent = window.SubtitleTranslator.compileSRT(parsedBlocks, translationProgress);
