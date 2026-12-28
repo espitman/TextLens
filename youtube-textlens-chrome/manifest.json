@@ -2,13 +2,20 @@
   "manifest_version": 3,
   "name": "TextLens YouTube",
   "description": "Translate YouTube captions into Persian with TextLens or load your own synced SRT.",
-  "version": "0.2.1",
+  "version": "0.2.5",
   "action": {
     "default_popup": "popup.html",
-    "default_title": "TextLens YouTube"
+    "default_title": "TextLens YouTube",
+    "default_icon": {
+      "16": "assets/icon-16.png",
+      "32": "assets/icon-32.png",
+      "48": "assets/icon-48.png",
+      "128": "assets/icon-128.png"
+    }
   },
   "permissions": [
     "tabs",
+    "scripting",
     "storage"
   ],
   "host_permissions": [
@@ -31,5 +38,11 @@
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxNB+9kmJvTqvkKBJazwkNG5dOC3GGduXa4aTNXzGkpCDhhd5p70NghYZCN2GmQcFGXKv2L+1mSh6rtt3AK69nPqBbxX+/6f8xK4tfn3UJ80bj+ToekLOTyDLhRHXxzLVDIzcDuoehGmhzTcrmdsApz5PmU8qm6ASOfPGQDMWxbJDduQUJmx0VtV4EjRuiICxKAC9LP9xy++WXCBrTUQ11x2nEP7wzQGh0RuTbneAxCYmfmTz4hNXc8Av7vQPiokZwhVdGR6FYshgR074qxwwRSBoRh4vivDwoEzCLJJ5EbkILwWMhNDXauFKKUFcOyhLcsycUet3z0eeIT77wHt9mQIDAQAB",
   "background": {
     "service_worker": "background.js"
+  },
+  "icons": {
+    "16": "assets/icon-16.png",
+    "32": "assets/icon-32.png",
+    "48": "assets/icon-48.png",
+    "128": "assets/icon-128.png"
   }
 }

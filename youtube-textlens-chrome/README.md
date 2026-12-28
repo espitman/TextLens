@@ -46,7 +46,7 @@ chrome://extensions
 7. Select the unzipped folder:
 
 ```text
-TextLens-YouTube-Chrome-0.2.1
+TextLens-YouTube-Chrome-0.2.5
 ```
 
 8. Open a YouTube video.
@@ -90,7 +90,7 @@ From the repository root:
 Output:
 
 ```text
-dist/TextLens-YouTube-Chrome-0.2.1.zip
+dist/TextLens-YouTube-Chrome-0.2.5.zip
 ```
 
 The zip contains only the extension files needed by Chrome:

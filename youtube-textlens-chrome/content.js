@@ -1,3 +1,7 @@
+// A normal page load can race with the installation-time injection.
+(() => {
+if (window.__textLensAttached) return;
+window.__textLensAttached = true;
 const BADGE_ID = "textlens-youtube-detector";
 const SETTINGS_MODAL_ID = "textlens-settings-modal";
 const SUBTITLE_ID = "textlens-youtube-subtitle";
@@ -9,6 +13,9 @@ const SETTINGS_POSITION_KEY = "textLensSettingsPosition";
 const TEXT_COLOR_PRESETS = ["#ffd000", "#ffffff", "#f8fafc", "#38bdf8", "#4ade80", "#fb7185"];
 const BACKGROUND_COLOR_PRESETS = ["#000000", "#111827", "#1f2937", "#3f2f00", "#052e2b", "#3b0764"];
 
+for (const id of [BADGE_ID, SUBTITLE_ID, SETTINGS_MODAL_ID, "textlens-overlay-style"]) {
+  document.getElementById(id)?.remove();
+}
 let lastVideoId = "";
 let loadedSubtitleVideoId = "";
 let subtitleCues = [];
@@ -139,6 +146,36 @@ function readPlaybackState() {
 }
 
 let liveSession = null;
+const intervals = [];
+const navigationEvents = ["yt-page-data-updated", "yt-navigate-finish", "pageshow", "popstate"];
+let stopped = false;
+function detach() {
+  if (stopped) return;
+  stopped = true;
+  liveSession = null;
+  intervals.forEach(timer => clearInterval(timer));
+  for (const name of navigationEvents) window.removeEventListener(name, detect);
+  // Only remove this instance's UI. A replacement may already be running.
+  for (const node of ownedNodes) node.remove();
+  ownedNodes.clear();
+  window.__textLensAttached = false;
+}
+const ownedNodes = new Set();
+function connected() {
+  if (stopped) return false;
+  try { if (chrome.runtime?.id) return true; } catch {}
+  detach();
+  return false;
+}
+async function storage(method, value) {
+  if (!connected()) return {};
+  try { return await chrome.storage.local[method](value); }
+  catch (error) {
+    if (/extension context invalidated/i.test(error.message)) detach();
+    else console.warn("[TextLens] Storage unavailable", error.message);
+    return {};
+  }
+}
 const translateHint = "Translate to Persian · Uses the selected model in TextLens";
 function liveLabel(label, hint = translateHint) {
   const button = document.getElementById(BADGE_ID)?.querySelector('[data-role="translate"]');
@@ -154,6 +191,7 @@ function resetLive() {
 }
 
 async function startLive() {
+  detect(); // A click can precede yt-navigate-finish.
   const id = extractVideoIdFromLocation();
   if (!id || liveSession?.running) return;
   if (liveSession?.done) {
@@ -169,7 +207,7 @@ async function startLive() {
 }
 
 async function pollLive(session, action) {
-  const current = () => liveSession === session && session.id === extractVideoIdFromLocation();
+  const current = () => connected() && liveSession === session && session.id === extractVideoIdFromLocation();
   if (!current()) return;
   const restoring = action === "restore";
   let result;
@@ -180,6 +218,12 @@ async function pollLive(session, action) {
     });
   } catch {}
   if (!current()) return;
+  if ((!result || result.error?.startsWith("The video changed")) && (session.retries || 0) < 3) {
+    session.retries = (session.retries || 0) + 1;
+    window.setTimeout(() => pollLive(session, action), 400 * session.retries);
+    return;
+  }
+  session.retries = 0;
   if (restoring && (!result || ["missing","error"].includes(result.state))) {
     resetLive();
     return;
@@ -200,7 +244,11 @@ async function pollLive(session, action) {
   if (!result || result.state === "error") {
     session.running = false;
     const hint = result?.error || "Reload this YouTube tab and retry.";
-    liveLabel(hint.startsWith("Open ") ? "Open app" : hint.includes("no captions") ? "No captions" : "Retry", hint);
+    const label = !result ? "Reload tab" : hint.startsWith("Open ") ? "Open app" :
+      hint.includes("no captions") ? "No captions" : hint.includes("Another video") ? "Busy" :
+      hint.includes("translation settings") ? "Check model" : hint.includes("video changed") ? "Video changed" :
+      hint.includes("sign-in") ? "Sign in" : "Retry";
+    liveLabel(label, hint);
     return;
   }
   if (result.state === "done") {
@@ -220,7 +268,9 @@ function ensureBadge() {
   if (badge) return badge;
 
   badge = document.createElement("div");
+  ownedNodes.add(badge);
   badge.id = BADGE_ID;
+  badge.dataset.version = chrome.runtime?.getManifest?.().version || "";
   badge.innerHTML = `
     <div class="textlens-card">
       <button class="textlens-mini" type="button" data-role="expand" title="Expand TextLens">T</button>
@@ -766,6 +816,7 @@ function ensureBadge() {
     }
   `;
 
+  ownedNodes.add(style);
   style.id = "textlens-overlay-style";
   if (!document.getElementById(style.id)) document.documentElement.appendChild(style);
   badge.querySelector('[data-role="translate"]').addEventListener("click", event => {
@@ -806,13 +857,13 @@ function applyBadgeMinimizedState() {
 }
 
 async function saveBadgeMinimizedState() {
-  await chrome.storage.local.set({
+  await storage("set", {
     [BADGE_MINIMIZED_KEY]: isBadgeMinimized
   });
 }
 
 async function restoreBadgeMinimizedState() {
-  const stored = await chrome.storage.local.get(BADGE_MINIMIZED_KEY);
+  const stored = await storage("get", BADGE_MINIMIZED_KEY);
   isBadgeMinimized = Boolean(stored[BADGE_MINIMIZED_KEY]);
 }
 
@@ -838,13 +889,13 @@ function applySubtitleSettings() {
 }
 
 async function saveSubtitleSettings() {
-  await chrome.storage.local.set({
+  await storage("set", {
     [SUBTITLE_SETTINGS_KEY]: subtitleSettings
   });
 }
 
 async function restoreSubtitleSettings() {
-  const stored = await chrome.storage.local.get(SUBTITLE_SETTINGS_KEY);
+  const stored = await storage("get", SUBTITLE_SETTINGS_KEY);
   const value = stored[SUBTITLE_SETTINGS_KEY];
   if (!value) return;
 
@@ -882,13 +933,13 @@ function applySettingsModalPosition(modal) {
 }
 
 async function saveSettingsPosition() {
-  await chrome.storage.local.set({
+  await storage("set", {
     [SETTINGS_POSITION_KEY]: settingsPosition
   });
 }
 
 async function restoreSettingsPosition() {
-  const stored = await chrome.storage.local.get(SETTINGS_POSITION_KEY);
+  const stored = await storage("get", SETTINGS_POSITION_KEY);
   const value = stored[SETTINGS_POSITION_KEY];
   if (
     value &&
@@ -950,6 +1001,7 @@ function showSettingsModal() {
   document.getElementById(SETTINGS_MODAL_ID)?.remove();
 
   const modal = document.createElement("div");
+  ownedNodes.add(modal);
   modal.id = SETTINGS_MODAL_ID;
   modal.innerHTML = `
     <div class="textlens-modal-card" role="dialog" aria-modal="true">
@@ -1056,6 +1108,7 @@ function showSettingsModal() {
   attachSettingsDrag(modal);
   modal.addEventListener("click", (event) => {
     if (event.target === modal || event.target.dataset.role === "close") {
+      ownedNodes.delete(modal);
       modal.remove();
     }
   });
@@ -1136,13 +1189,13 @@ function applySubtitlePosition(subtitle) {
 }
 
 async function saveSubtitlePosition() {
-  await chrome.storage.local.set({
+  await storage("set", {
     [SUBTITLE_POSITION_KEY]: subtitlePosition
   });
 }
 
 async function restoreSubtitlePosition() {
-  const stored = await chrome.storage.local.get(SUBTITLE_POSITION_KEY);
+  const stored = await storage("get", SUBTITLE_POSITION_KEY);
   const value = stored[SUBTITLE_POSITION_KEY];
   if (
     value &&
@@ -1228,21 +1281,21 @@ function setSubtitleCues(cues, videoId) {
 }
 
 async function getManualSubtitles() {
-  const stored = await chrome.storage.local.get(MANUAL_SUBTITLES_KEY);
+  const stored = await storage("get", MANUAL_SUBTITLES_KEY);
   return stored[MANUAL_SUBTITLES_KEY] || {};
 }
 
 async function saveManualSubtitle(videoId, payload) {
   const subtitles = await getManualSubtitles();
   subtitles[videoId] = payload;
-  await chrome.storage.local.set({
+  await storage("set", {
     [MANUAL_SUBTITLES_KEY]: subtitles
   });
 }
 
 async function loadManualSubtitleForVideo(videoId) {
   const subtitles = await getManualSubtitles();
-  if (videoId !== extractVideoIdFromLocation() || liveSession) return true;
+  if (!connected() || videoId !== extractVideoIdFromLocation() || liveSession) return true;
   const manualSubtitle = subtitles[videoId];
   if (!manualSubtitle?.text) return false;
 
@@ -1318,7 +1371,7 @@ async function loadSubtitleForVideo(videoId) {
   if (loadedSubtitleVideoId === videoId) return;
 
   const hasManualSubtitle = await loadManualSubtitleForVideo(videoId);
-  if (hasManualSubtitle || liveSession || videoId !== extractVideoIdFromLocation()) return;
+  if (!connected() || hasManualSubtitle || liveSession || videoId !== extractVideoIdFromLocation()) return;
   if (!/^[\w-]{11}$/.test(videoId)) return;
   const session = {id:videoId, running:false, cursor:0, cues:[]};
   liveSession = session;
@@ -1337,6 +1390,7 @@ function ensureSubtitle() {
   let subtitle = document.getElementById(SUBTITLE_ID);
   if (!subtitle) {
     subtitle = document.createElement("div");
+    ownedNodes.add(subtitle);
     subtitle.id = SUBTITLE_ID;
     activeCueIndex = -1;
     player.appendChild(subtitle);
@@ -1363,10 +1417,11 @@ async function publishVideoState(videoId) {
         videoId: ""
       };
 
-  await chrome.storage.local.set({ textLensCurrentVideo: state });
+  await storage("set", { textLensCurrentVideo: state });
 }
 
 function detect() {
+  if (!connected()) return;
   const videoId = extractVideoIdFromLocation();
   if (videoId === lastVideoId) return;
 
@@ -1384,33 +1439,22 @@ function detect() {
   publishVideoState(videoId);
 }
 
-function watchYouTubeNavigation() {
-  const originalPushState = history.pushState;
-  const originalReplaceState = history.replaceState;
-
-  history.pushState = function pushState(...args) {
-    originalPushState.apply(this, args);
-    setTimeout(detect, 50);
-  };
-
-  history.replaceState = function replaceState(...args) {
-    originalReplaceState.apply(this, args);
-    setTimeout(detect, 50);
-  };
-
-  window.addEventListener("popstate", () => setTimeout(detect, 50));
-  window.addEventListener("yt-navigate-finish", () => setTimeout(detect, 50));
-}
-
 Promise.all([
   restoreBadgeMinimizedState(),
   restoreSettingsPosition(),
   restoreSubtitlePosition(),
   restoreSubtitleSettings()
 ]).then(() => {
-  watchYouTubeNavigation();
+  if (!connected()) return;
+  for (const name of navigationEvents) window.addEventListener(name, detect);
   detect();
 });
-setInterval(detect, 1200);
-setInterval(updatePlaybackBadge, 250);
-setInterval(ensureSubtitle, 1000);
+for (const [callback, delay] of [[detect,1200],[updatePlaybackBadge,250],[ensureSubtitle,1000]]) {
+  intervals.push(setInterval(() => {
+    if (!connected()) return;
+    for (const node of ownedNodes) if (node.isConnected === false) ownedNodes.delete(node);
+    callback();
+  }, delay));
+}
+
+})();

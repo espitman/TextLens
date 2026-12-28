@@ -1,13 +1,13 @@
 {
   "name": "textlens-downloader",
-  "version": "0.1.0",
+  "version": "0.2.5",
   "private": true,
   "description": "A simple macOS YouTube video downloader",
   "main": "src/main.cjs",
   "scripts": {
     "start": "electron .",
     "check": "node --check src/providers.cjs && node --check src/live.cjs && node --check src/main.cjs && node --check src/preload.cjs && node --check src/renderer.js && node --check src/video.cjs && node --check src/youtube.cjs && node --check src/subtitles.cjs && node --check src/progress.cjs && node --check src/backend.cjs && node --check src/updates.cjs && node --check src/recovery.cjs && node --check src/completion.cjs && node --check src/translation.cjs",
-    "build:mac": "electron-packager . 'TextLens' --app-bundle-id=com.electron.textlens-downloader --platform=darwin --arch=arm64 --out=dist --overwrite --ignore='^/dist'",
+    "build:mac": "electron-packager . 'TextLens' --app-bundle-id=com.electron.textlens-downloader --icon=assets/AppIcon.icns --platform=darwin --arch=arm64 --out=dist --overwrite --ignore='^/dist'",
     "test": "node --test tests/*.test.cjs",
     "setup:youtube": "bash scripts/setup-youtube.sh"
   },

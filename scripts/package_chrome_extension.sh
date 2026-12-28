@@ -12,6 +12,7 @@ ZIP_PATH="$DIST_DIR/$PACKAGE_NAME.zip"
 
 required_files=(
   "manifest.json"
+  assets/icon-{16,32,48,128}.png
   "content.js"
   "background.js"
   "popup.html"
@@ -34,7 +35,7 @@ done
 
 mkdir -p "$DIST_DIR"
 rm -rf "$WORK_DIR" "$ZIP_PATH"
-mkdir -p "$WORK_DIR"
+mkdir -p "$WORK_DIR/assets"
 
 for file in "${required_files[@]}"; do
   cp "$EXTENSION_DIR/$file" "$WORK_DIR/$file"

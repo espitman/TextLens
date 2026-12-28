@@ -48,6 +48,7 @@ function loadContentSandbox() {
   });
   const sandbox = {
     chrome: {
+      runtime:{id:"test"},
       storage: {
         local: {
           get: async (key) => {
@@ -85,16 +86,19 @@ function loadContentSandbox() {
     },
     getComputedStyle() { return { position: "relative" }; },
     history: { pushState() {}, replaceState() {} },
-    setInterval() {},
+    setInterval() {}, clearInterval() {},
     setTimeout() {},
     window: {
-      addEventListener() {},
+      addEventListener() {}, removeEventListener() {},
       location: { href: "https://www.youtube.com/watch?v=abcdefghijk" },
       setTimeout() {}
     }
   };
   vm.createContext(sandbox);
-  vm.runInContext(code, sandbox);
+  vm.runInContext(code.replace("window.__textLensAttached = true;", `
+    window.__textLensAttached = true;
+    Object.assign(globalThis, {setVerticalPosition, detect, startLive, loadManualSrtFromInput, parseSrt, renderSubtitleAt});
+  `), sandbox);
   sandbox.__store = store;
   sandbox.__video = video;
   return sandbox;
@@ -147,7 +151,7 @@ async function verifyProgressivePlayback() {
   await new Promise(setImmediate);
   let tick;
   page.window.setTimeout = fn => { tick = fn; };
-  page.chrome.runtime = {sendMessage: async ({cursor}) => cursor === 0
+  page.chrome.runtime = {id:"test",sendMessage: async ({cursor}) => cursor === 0
     ? {state:"translating",percent:50,cursor:1,cues:[{start:0,end:2,text:"سلام"}]}
     : {state:"done",cursor:2,cues:[{start:3,end:5,text:"دنیا"}]}};
   await page.startLive();
@@ -168,7 +172,7 @@ console.log("ok progressive playback + navigation");
 
 const fresh = loadContentSandbox();
 const actions = [];
-fresh.chrome.runtime = {sendMessage:async ({action})=>{
+fresh.chrome.runtime = {id:"test",sendMessage:async ({action})=>{
   actions.push(action);
   return {state:"done",cursor:1,cues:[{start:0,end:2,text:"درود"}]};
 }};
@@ -185,3 +189,78 @@ if (overlay.style.top !== "92%") throw Error("Lower bound failed");
 await fresh.setVerticalPosition(0);
 if (fresh.__store.textLensSubtitlePosition.topPercent !== 8) throw Error("Position not saved");
 console.log("ok subtitle height, bounds and persistence");
+
+async function verifyWatchNavigation() {
+  const page = loadContentSandbox();
+  await new Promise(setImmediate);
+  let listener;
+  const requests = [];
+  const sender = {id:"test", frameId:0, tab:{id:42}, url:page.window.location.href};
+  let stale = true;
+  vm.runInNewContext(fs.readFileSync(path.join(root,"background.js"),"utf8"), {
+    URL, AbortSignal, setTimeout:fn=>fn(),
+    chrome:{
+      runtime:{id:"test",onInstalled:{addListener(){}},onMessage:{addListener:fn=>{listener=fn;}}},
+      tabs:{get:async tabId=>{
+        if (tabId !== 42) throw Error("Wrong tab");
+        if (stale) { stale=false; return {url:sender.url}; }
+        return {url:page.window.location.href};
+      }}
+    },
+    fetch:async url=>{
+      requests.push(url);
+      return {ok:true,json:async()=>({state:"done",cursor:1,cues:[{start:0,end:3,text:"جدید"}]})};
+    }
+  });
+  page.chrome.runtime={id:"test",sendMessage:msg=>new Promise(resolve=>{
+    if (listener(msg,sender,resolve)!==true) resolve(undefined);
+  })};
+  for (const from of [sender.url,"https://www.youtube.com/"]) {
+    sender.url=from;
+    page.window.location.href="https://www.youtube.com/watch?v=01234567890&list=example";
+    await page.startLive();
+    if (!requests.at(-1)?.includes("/start/01234567890/") ||
+        page.document.getElementById("textlens-youtube-subtitle").textContent!=="جدید")
+      throw Error("Translation failed after navigation");
+    page.window.location.href="https://www.youtube.com/watch?v=abcdefghijk";
+    await page.startLive();
+    if (!requests.at(-1)?.includes("/start/abcdefghijk/")) throw Error("Back navigation failed");
+  }
+  const count=requests.length;
+  await page.chrome.runtime.sendMessage({id:"01234567890",action:"start",position:0,cursor:0});
+  if (requests.length!==count) throw Error("Accepted a different video");
+}
+await verifyWatchNavigation();
+console.log("ok same-tab navigation, immediate click, stale URL, back and mismatched ID");
+
+const reconnect = loadContentSandbox();
+await new Promise(setImmediate);
+let retry, attempts=0;
+reconnect.window.setTimeout = fn=>{retry=fn;};
+reconnect.chrome.runtime = {id:"test",sendMessage:async ()=>{
+  if (++attempts===1) throw Error("Message channel closed");
+  return {state:"done",cursor:1,cues:[{start:0,end:3,text:"دوباره"}]};
+}};
+await reconnect.startLive();
+await retry();
+if (reconnect.document.getElementById("textlens-youtube-subtitle").textContent!=="دوباره")
+  throw Error("Transient messaging failure was not recovered");
+const badge=reconnect.document.getElementById("textlens-youtube-detector");
+vm.runInContext(fs.readFileSync(path.join(root,"content.js"),"utf8"),reconnect);
+if (badge!==reconnect.document.getElementById("textlens-youtube-detector")) throw Error("Duplicate injection");
+console.log("ok message recovery and duplicate injection");
+
+const stalePage = loadContentSandbox();
+await new Promise(setImmediate);
+let writes = 0;
+stalePage.chrome.storage.local.set = async () => {
+  writes++;
+  throw Error("Extension context invalidated.");
+};
+stalePage.window.location.href = "https://www.youtube.com/watch?v=01234567890";
+stalePage.detect();
+await new Promise(setImmediate);
+stalePage.window.location.href = "https://www.youtube.com/watch?v=abcdefghijk";
+stalePage.detect();
+if (writes !== 1 || stalePage.window.__textLensAttached) throw Error("Old extension instance stayed active");
+console.log("ok invalidated context stops after pending storage rejection");
