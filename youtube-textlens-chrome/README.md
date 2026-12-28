@@ -2,7 +2,9 @@
 
 TextLens YouTube Chrome is an experimental Chrome extension for rendering a local `.srt` subtitle file over the YouTube player.
 
-It is intentionally simple: no backend, no build step, no `npm install`, and no Chrome Web Store account required.
+Manual SRT playback works independently. For progressive Persian subtitles, open the updated TextLens on macOS, choose a CLI and model in Settings → Translation, and click **Translate** in the floating badge on a YouTube watch page. Hover over the button for error details. Click **FA ✓** to hide or show completed subtitles.
+
+The app selects a caption track, prioritizes batches near playback, and saves the completed SRT under **Subtitle files**. Click Translate again after a restart to resume. One live video is processed at a time. Without YouTube captions there is no speech transcription.
 
 ## What It Does
 
@@ -23,16 +25,14 @@ It is intentionally simple: no backend, no build step, no `npm install`, and no 
 
 ## What It Does Not Do
 
-- It does not download subtitles.
-- It does not translate subtitles.
-- It does not call an API.
+- It does not download the video.
 - It does not require Node.js.
 - It does not require `npm install`.
 - It is not published on the Chrome Web Store yet.
 
-## Install From GitHub Release
+## Install From a Local Zip
 
-1. Download `TextLens-YouTube-Chrome-0.1.0.zip` from the GitHub release.
+1. Build the zip using the packaging instructions below.
 2. Unzip it.
 3. Open Chrome.
 4. Go to:
@@ -46,7 +46,7 @@ chrome://extensions
 7. Select the unzipped folder:
 
 ```text
-TextLens-YouTube-Chrome-0.1.0
+TextLens-YouTube-Chrome-0.2.1
 ```
 
 8. Open a YouTube video.
@@ -90,13 +90,14 @@ From the repository root:
 Output:
 
 ```text
-dist/TextLens-YouTube-Chrome-0.1.0.zip
+dist/TextLens-YouTube-Chrome-0.2.1.zip
 ```
 
 The zip contains only the extension files needed by Chrome:
 
 ```text
 manifest.json
+background.js
 content.js
 popup.html
 popup.css
@@ -119,10 +120,10 @@ node youtube-textlens-chrome/scripts/verify-srt-render.mjs
 - This is an unpacked experimental extension.
 - Chrome will show Developer mode warnings.
 - Users must manually load the extension through `chrome://extensions`.
-- SRT files must be prepared separately.
+- Translation speed depends on the caption source and available account quota.
 - The extension currently targets YouTube watch pages.
 - YouTube layout changes may require updates.
 
 ## Privacy
 
-TextLens YouTube Chrome stores loaded subtitles in local Chrome extension storage for matching videos. It does not send subtitle content or browsing data to a backend.
+TextLens YouTube Chrome stores loaded subtitles in local Chrome extension storage for matching videos. On Translate, the extension sends the video ID and playback position to the app on 127.0.0.1:41786. The app fetches captions with the configured YouTube session and sends caption text to the selected model for translation. Manual files stay in browser storage.

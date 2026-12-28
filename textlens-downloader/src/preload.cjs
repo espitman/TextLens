@@ -1,0 +1,27 @@
+const { contextBridge, ipcRenderer } = require('electron');
+contextBridge.exposeInMainWorld('downloader', {
+  openLive: () => ipcRenderer.invoke('live:open'),
+  onLive: callback => ipcRenderer.on('live:status', (_event, text) => callback(text)),
+  translationInfo: () => ipcRenderer.invoke('translation:info'),
+  chooseTranslation: () => ipcRenderer.invoke('translation:choose'),
+  providers: () => ipcRenderer.invoke('translation:providers'),
+  setModel: model => ipcRenderer.invoke('translation:set-model', model),
+  translate: () => ipcRenderer.invoke('translation:start'),
+  cancelTranslation: () => ipcRenderer.invoke('translation:cancel'),
+  openTranslation: () => ipcRenderer.invoke('translation:open'),
+  onTranslation: callback => ipcRenderer.on('translation:event', (_event, data) => callback(data)),
+  listUpdates: latest => ipcRenderer.invoke('updates:list', latest),
+  installUpdate: id => ipcRenderer.invoke('updates:install', id),
+  onUpdate: callback => ipcRenderer.on('updates:event', (_event, data) => callback(data)),
+  setSession: options => ipcRenderer.invoke('session:set', options),
+  openVideo: url => ipcRenderer.invoke('video:open', url),
+  info: () => ipcRenderer.invoke('app:info'),
+  chooseFolder: () => ipcRenderer.invoke('folder:choose'),
+  openFolder: () => ipcRenderer.invoke('folder:open'),
+  inspect: url => ipcRenderer.invoke('video:inspect', url),
+  clearPreview: () => ipcRenderer.invoke('video:clear'),
+  start: (url, height, subtitle, mode) => ipcRenderer.invoke('download:start', url, height, subtitle, mode),
+  resumeTask: () => ipcRenderer.invoke('download:resume'),
+  cancel: () => ipcRenderer.invoke('download:cancel'),
+  onEvent: callback => ipcRenderer.on('download:event', (_event, data) => callback(data))
+});

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' https://*.ytimg.com; script-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TextLens</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="titlebar"><span>TextLens</span><span id="bridge" role="status" title="Local connection for the TextLens Chrome extension">Starting…</span><div class="titlebar-right"><div class="page-tabs" role="tablist" aria-label="TextLens views"><button id="page-download" type="button" role="tab" aria-selected="true" aria-controls="download-page">Download</button><button id="page-translate" type="button" role="tab" aria-selected="false" aria-controls="translation-page" tabindex="-1">Persian subtitles</button></div><button id="settings-open" type="button" class="settings-button" aria-label="Settings" title="Settings"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 4 .6-2h4.8l.6 2 2 1 2-.4 2.4 4.2-1.4 1.6v2.2l1.4 1.6-2.4 4.2-2-.4-2 1-.6 2H9.6l-.6-2-2-1-2 .4L2.6 15l1.4-1.6v-2.2L2.6 9.6 5 5.4l2 .4Z"/><circle cx="12" cy="11.5" r="3"/></svg></button></div></div>
+<main>
+<header><div class="app-mark" aria-hidden="true">T</div><div><h1>Video &amp; subtitles</h1><p>Download video, audio or captions from YouTube.</p></div></header>
+<section id="download-page" class="download-page" role="tabpanel" aria-labelledby="page-download">
+<form id="form">
+<div class="section-heading"><label for="url">VIDEO LINK</label><span class="tag">YouTube</span></div>
+<div class="input-wrap"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m10 13 4-4m-6 6-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 2 1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0"/></svg><input id="url" type="url" placeholder="Paste a YouTube video link…" required autocomplete="off" aria-describedby="url-help"><kbd>⌘ V</kbd></div>
+<p id="url-help" class="hint">Paste a link to preview your video and choose a quality.</p>
+<div class="preview-toolbar"><span id="preview-message" role="status">Paste a link to preview available formats.</span><button id="open-video" type="button" class="text-button">Open in browser ↗</button><button id="inspect" type="button" class="text-button">Retry preview ↗</button></div>
+<div id="preview" class="video-preview" hidden><div class="thumbnail-wrap"><img id="thumbnail" alt="Video thumbnail"><span id="duration"></span></div><div class="video-copy"><span class="eyebrow">VIDEO PREVIEW</span><h2 id="video-title"></h2><p id="channel"></p></div></div>
+<div class="download-options"><div id="quality-field" class="quality-field" hidden><label for="quality">DOWNLOAD QUALITY</label><select id="quality" aria-label="Download quality"></select><span id="quality-note" class="hint">Video + audio · MP4 preferred</span></div>
+<div id="subtitle-field" class="subtitle-field" hidden><div class="subtitle-heading"><label for="subtitle">YOUTUBE SUBTITLES</label><span class="subtitle-badge">SRT</span></div><select id="subtitle" aria-label="Subtitle language"><option value="">No subtitles</option></select><label class="subtitle-only-toggle"><input id="subtitle-only" type="checkbox">Download subtitles only</label><span id="subtitle-note" class="hint">Saved as a separate SRT file next to your video.</span></div></div>
+<div class="destination"><div class="folder-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7V5h6l2 2h10v13H3Zm0 0h18"/></svg></div><div class="folder-copy"><span class="field-title">Save to</span><span id="directory" title="Download folder">Loading folder…</span></div><button id="choose" type="button" class="text-button">Change <span aria-hidden="true">↗</span></button></div>
+<div class="actions"><button id="start" type="submit" disabled class="primary"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v11m-4-4 4 4 4-4M5 17v3h14v-3"/></svg>Download video</button><button id="cancel" type="button" class="secondary" hidden>Cancel download</button></div>
+</form>
+<section class="activity" aria-live="polite"><div class="activity-top"><div class="status-copy"><span id="status-dot" class="status-dot"></span><span id="status">Ready to download</span></div><span id="percentage">—</span></div><progress id="progress" max="100" value="0" aria-label="Download progress"></progress><div id="download-stats" class="download-stats" hidden><div><span>Speed</span><strong id="stat-speed">—</strong></div><div><span>Downloaded</span><strong id="stat-downloaded">0 B</strong></div><div><span id="stat-total-label">Total</span><strong id="stat-total">—</strong></div><div><span>Elapsed</span><strong id="stat-elapsed">0:00</strong></div><div><span>Remaining · est.</span><strong id="stat-remaining">—</strong></div></div><div class="activity-bottom"><span id="detail">Select a video to get started.</span><button id="open" type="button" class="text-button">Open folder <span aria-hidden="true">↗</span></button></div></section>
+<button id="activity-open" type="button" class="text-button activity-link">Download activity ↗</button>
+<aside class="live-panel">
+<div class="live-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="M6 12h3m3 0h6M6 16h7m3 0h2"/></svg></div>
+<div><strong>Persian on YouTube</strong><p>Click Translate in the Chrome badge. Captions are sent to your selected model and appear as each section is ready.</p></div>
+<button type="button" class="text-button" id="live-open">Subtitle files ↗</button>
+</aside>
+</section>
+<section id="translation-page" class="translation-page" role="tabpanel" aria-labelledby="page-translate" hidden>
+<div class="translation-card"><span class="eyebrow">TRANSLATE + EDIT</span><h2>Translate an SRT file</h2><p class="translation-intro">Choose a subtitle file to translate and edit in Persian. Timing overlaps are fixed automatically.</p>
+<div class="translation-source"><div><span class="field-title">Source subtitle</span><strong id="translation-source-name">Choose an SRT file</strong><span id="translation-source-detail">Your original subtitle is preserved.</span></div><button id="translation-choose" type="button" class="secondary">Choose SRT…</button></div>
+<div class="translation-quality"><strong>Accuracy &amp; editorial review</strong><span>Every cue translated · Context-aware wording · Consistent names · Natural Persian · Spelling &amp; punctuation review</span></div>
+<div class="actions"><button id="translation-start" type="button" class="primary" disabled>Translate / resume in Persian</button><button id="translation-cancel" type="button" class="secondary" hidden>Pause translation</button></div></div>
+<div class="translation-activity" aria-live="polite"><div class="activity-top"><span id="translation-status">Choose a subtitle to get started.</span><span id="translation-percentage">—</span></div><progress id="translation-progress" max="100" value="0" aria-label="Translation progress"></progress><div class="activity-bottom"><span id="translation-detail">Completed batches are saved automatically.</span><button id="translation-open" type="button" class="text-button" disabled>Show Persian SRT ↗</button></div></div>
+</section>
+</main>
+<dialog id="activity-dialog" aria-labelledby="activity-title"><div class="settings-header"><h2 id="activity-title">Download activity</h2><button id="activity-close" type="button" class="settings-close" aria-label="Close download activity">×</button></div><pre id="log" tabindex="0">No download activity yet.</pre></dialog>
+<dialog id="settings" aria-labelledby="settings-title" aria-describedby="settings-description">
+<div class="settings-header"><div><span class="eyebrow">PREFERENCES</span><h2 id="settings-title">Settings</h2></div><button id="settings-close" class="settings-close" type="button" aria-label="Close settings">×</button></div>
+<p id="settings-description">Manage YouTube access, translation and software updates.</p>
+<div class="settings-tabs" role="tablist" aria-label="Settings tabs"><button id="tab-general" type="button" role="tab" aria-selected="true" aria-controls="panel-general">General</button><button id="tab-translation" type="button" role="tab" aria-selected="false" aria-controls="panel-translation" tabindex="-1">Translation</button><button id="tab-updates" type="button" role="tab" aria-selected="false" aria-controls="panel-updates" tabindex="-1">Updates</button></div>
+<div id="panel-general" role="tabpanel" aria-labelledby="tab-general">
+<div class="settings-field"><label for="browser">YOUTUBE SESSION</label><select id="browser" aria-label="Browser session"><option value="none">No browser session</option><option value="chrome" selected>Chrome</option><option value="safari">Safari</option><option value="firefox">Firefox</option><option value="brave">Brave</option><option value="edge">Edge</option></select></div>
+<div class="settings-field" id="profile-field"><label for="profile">CHROME PROFILE</label><select id="profile" aria-label="Chrome profile"><option value="">Most recently used profile</option></select></div>
+<p class="session-note">Your session is read locally by yt-dlp. Sign in and complete any YouTube verification in your browser.</p>
+<p id="verification-status" class="session-note">Checking YouTube subtitle verification…</p>
+</div>
+<div id="panel-translation" role="tabpanel" aria-labelledby="tab-translation" hidden>
+<div class="settings-field"><label for="translation-provider">TRANSLATION CLI</label><select id="translation-provider" disabled></select></div>
+<div class="settings-field"><label for="translation-model">MODEL</label><select id="translation-model" disabled></select></div>
+<p class="session-note">YouTube captions and local SRT text go to the selected service for Persian translation.</p>
+<p id="translation-account" class="session-note" role="status"></p>
+<button type="button" class="text-button" id="refresh-models">Refresh models ↻</button>
+</div>
+<div id="panel-updates" role="tabpanel" aria-labelledby="tab-updates" hidden>
+<div class="update-toolbar"><button id="updates-check" type="button" class="secondary">Check for updates</button><button id="updates-all" type="button" class="primary">Update all</button></div>
+<p id="updates-status" class="session-note" role="status">Updates run only while no download or preview is active.</p>
+<progress id="updates-progress" max="100" aria-label="Update progress" hidden></progress><div id="updates-list" class="updates-list"></div>
+<details class="update-details"><summary>Update activity</summary><pre id="updates-log" tabindex="0">No updates yet.</pre></details>
+</div>
+<div class="settings-footer"><span id="settings-footnote">Changes are saved automatically.</span><button id="settings-done" class="primary" type="button">Done</button></div>
+</dialog>
+
+<dialog id="complete-dialog" aria-labelledby="complete-title" aria-describedby="complete-description"><div class="success-icon" aria-hidden="true">✓</div><h2 id="complete-title">Download complete</h2><p id="complete-description">Your files are ready.</p><div id="complete-files"></div><button id="complete-translate" type="button" class="text-button" hidden>Translate subtitle to Persian ↗</button><div class="completion-actions"><button id="complete-folder" type="button" class="secondary">Open folder ↗</button><button id="complete-confirm" type="button" class="primary" autofocus>Done</button></div></dialog>
+<dialog id="recovery-dialog" aria-labelledby="recovery-title"><h2 id="recovery-title">Continue your download?</h2><p class="session-note">An unfinished download was found. Continue from the saved files?</p><p id="recovery-description"></p><p id="recovery-error" role="alert"></p><div class="completion-actions"><button id="recovery-later" type="button" class="secondary">Not now</button><button id="recovery-resume" type="button" class="primary">Resume download</button></div></dialog>
+<script src="renderer.js"></script>
+</body></html>

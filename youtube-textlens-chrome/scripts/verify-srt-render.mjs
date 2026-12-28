@@ -141,3 +141,47 @@ async function verifySrtLoadAndRender() {
 
 await verifySrtLoadAndRender();
 console.log("ok srt load + render");
+
+async function verifyProgressivePlayback() {
+  const page = loadContentSandbox();
+  await new Promise(setImmediate);
+  let tick;
+  page.window.setTimeout = fn => { tick = fn; };
+  page.chrome.runtime = {sendMessage: async ({cursor}) => cursor === 0
+    ? {state:"translating",percent:50,cursor:1,cues:[{start:0,end:2,text:"سلام"}]}
+    : {state:"done",cursor:2,cues:[{start:3,end:5,text:"دنیا"}]}};
+  await page.startLive();
+  const subtitle = page.document.getElementById("textlens-youtube-subtitle");
+  if (subtitle.textContent !== "سلام") throw Error("First batch missing during translation");
+  page.__video.currentTime = 4;
+  await tick();
+  if (subtitle.textContent !== "دنیا") throw Error("Next batch missing");
+  await page.startLive();
+  if (subtitle.textContent) throw Error("Hide failed");
+  await page.startLive();
+  page.window.location.href = "https://www.youtube.com/watch?v=01234567890";
+  page.detect();
+  if (subtitle.textContent) throw Error("Previous video's translation remained visible");
+}
+await verifyProgressivePlayback();
+console.log("ok progressive playback + navigation");
+
+const fresh = loadContentSandbox();
+const actions = [];
+fresh.chrome.runtime = {sendMessage:async ({action})=>{
+  actions.push(action);
+  return {state:"done",cursor:1,cues:[{start:0,end:2,text:"درود"}]};
+}};
+await new Promise(setImmediate);
+if (actions.join() !== "status" || fresh.document.getElementById("textlens-youtube-subtitle").textContent !== "درود")
+  throw Error("Page reload did not restore subtitles without translation");
+console.log("ok reload from disk via status");
+
+const overlay = fresh.document.getElementById("textlens-youtube-subtitle");
+await fresh.setVerticalPosition(32);
+if (overlay.style.top !== "32%" || overlay.style.left !== "50%") throw Error("Vertical move failed");
+await fresh.setVerticalPosition(101);
+if (overlay.style.top !== "92%") throw Error("Lower bound failed");
+await fresh.setVerticalPosition(0);
+if (fresh.__store.textLensSubtitlePosition.topPercent !== 8) throw Error("Position not saved");
+console.log("ok subtitle height, bounds and persistence");

@@ -138,6 +138,83 @@ function readPlaybackState() {
   };
 }
 
+let liveSession = null;
+const translateHint = "Translate to Persian · Uses the selected model in TextLens";
+function liveLabel(label, hint = translateHint) {
+  const button = document.getElementById(BADGE_ID)?.querySelector('[data-role="translate"]');
+  if (!button) return;
+  button.textContent = label;
+  button.title = hint;
+  button.setAttribute("aria-label", hint);
+}
+
+function resetLive() {
+  liveSession = null;
+  liveLabel("Translate");
+}
+
+async function startLive() {
+  const id = extractVideoIdFromLocation();
+  if (!id || liveSession?.running) return;
+  if (liveSession?.done) {
+    liveSession.hidden = !liveSession.hidden;
+    setSubtitleCues(liveSession.hidden ? [] : liveSession.cues, id);
+    liveLabel(liveSession.hidden ? "Show FA" : "FA ✓", "Toggle Persian subtitles");
+    return;
+  }
+  const session = {id, running:true, cursor:0, cues:[]};
+  liveSession = session;
+  liveLabel("Finding…", "Looking for YouTube captions");
+  await pollLive(session, "start");
+}
+
+async function pollLive(session, action) {
+  const current = () => liveSession === session && session.id === extractVideoIdFromLocation();
+  if (!current()) return;
+  const restoring = action === "restore";
+  let result;
+  try {
+    result = await chrome.runtime.sendMessage({
+      action:restoring ? "status" : action, id:session.id, cursor:session.cursor,
+      position:Math.floor(readPlaybackState().time)
+    });
+  } catch {}
+  if (!current()) return;
+  if (restoring && (!result || ["missing","error"].includes(result.state))) {
+    resetLive();
+    return;
+  }
+  if (result?.state === "missing") {
+    resetLive();
+    return;
+  }
+  if (result?.cues?.length) {
+    session.cursor = result.cursor;
+    session.cues.push(...result.cues.map(cue => ({
+      ...cue, text:cue.text.replace(/<[^>]+>/g, "").trim()
+    })));
+    session.cues.sort((a,b) => a.start-b.start);
+    ensureSubtitle();
+    setSubtitleCues(session.cues, session.id);
+  }
+  if (!result || result.state === "error") {
+    session.running = false;
+    const hint = result?.error || "Reload this YouTube tab and retry.";
+    liveLabel(hint.startsWith("Open ") ? "Open app" : hint.includes("no captions") ? "No captions" : "Retry", hint);
+    return;
+  }
+  if (result.state === "done") {
+    session.running = false;
+    session.done = true;
+    liveLabel("FA ✓", "Toggle Persian subtitles");
+    return;
+  }
+  if (result.state === "extracting") liveLabel("Finding…", "Looking for YouTube captions");
+  if (result.state === "translating") liveLabel(`FA · ${result.percent}%`, "Translating into Persian");
+  session.running = true;
+  window.setTimeout(() => pollLive(session, "status"), 1100);
+}
+
 function ensureBadge() {
   let badge = document.getElementById(BADGE_ID);
   if (badge) return badge;
@@ -157,6 +234,7 @@ function ensureBadge() {
           </div>
         </div>
         <div class="textlens-actions">
+          <button type="button" data-role="translate" title="${translateHint}" aria-label="${translateHint}" aria-live="polite">Translate</button>
           <button class="textlens-icon-button" type="button" data-role="loadSrt" title="Load SRT file" aria-label="Load SRT file">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Zm-.5 2.4L16.6 8H14a.5.5 0 0 1-.5-.5V5.4ZM8 13h3v-2a1 1 0 1 1 2 0v2h3a1 1 0 1 1 0 2h-3v2a1 1 0 1 1-2 0v-2H8a1 1 0 1 1 0-2Z" fill="currentColor"/>
@@ -344,6 +422,14 @@ function ensureBadge() {
       align-items: center;
       gap: 6px;
     }
+    #${BADGE_ID} [data-role="translate"] {
+      height: 34px;
+      padding: 0 11px;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    #${SUBTITLE_ID}:empty { display: none; }
+    #${SUBTITLE_ID} { white-space: pre-line; }
     #${BADGE_ID} .textlens-badge-file-input {
       display: none;
     }
@@ -680,7 +766,11 @@ function ensureBadge() {
     }
   `;
 
-  document.documentElement.appendChild(style);
+  style.id = "textlens-overlay-style";
+  if (!document.getElementById(style.id)) document.documentElement.appendChild(style);
+  badge.querySelector('[data-role="translate"]').addEventListener("click", event => {
+    if (event.isTrusted) startLive();
+  });
   document.documentElement.appendChild(badge);
 
   badge.querySelector('[data-role="loadSrt"]').addEventListener("click", () => {
@@ -893,6 +983,14 @@ function showSettingsModal() {
           <input data-role="opacity" type="range" min="0" max="100" step="1" value="${subtitleSettings.opacity}" />
         </label>
         <div class="textlens-position-action">
+          <button type="button" data-role="moveUp" aria-label="Move subtitles up" title="Move subtitles up">↑</button>
+          <label style="flex:1;min-width:0">Vertical position
+            <span class="textlens-setting-value" data-role="verticalValue">${Math.round(subtitlePosition.topPercent)}%</span>
+            <input data-role="vertical" type="range" min="8" max="92" step="1" value="${Math.round(subtitlePosition.topPercent)}" dir="ltr" />
+          </label>
+          <button type="button" data-role="moveDown" aria-label="Move subtitles down" title="Move subtitles down">↓</button>
+        </div>
+        <div class="textlens-position-action">
           <span>Subtitle position</span>
           <button type="button" data-role="centerSubtitle">Center horizontally</button>
         </div>
@@ -926,7 +1024,7 @@ function showSettingsModal() {
   };
 
   modal.querySelectorAll('input[type="range"], input[type="color"]').forEach((input) => {
-    input.addEventListener("input", update);
+    if (input.dataset.role !== "vertical") input.addEventListener("input", update);
   });
   modal.querySelectorAll('[data-role="textColorSwatch"]').forEach((button) => {
     button.addEventListener("click", () => {
@@ -940,6 +1038,12 @@ function showSettingsModal() {
       update();
     });
   });
+  const vertical = modal.querySelector('[data-role="vertical"]');
+  vertical.addEventListener("input", () => setVerticalPosition(Number(vertical.value)));
+  for (const [role, delta] of [["moveUp", -2], ["moveDown", 2]]) {
+    modal.querySelector(`[data-role="${role}"]`).addEventListener("click", () =>
+      setVerticalPosition(subtitlePosition.topPercent + delta));
+  }
   modal.querySelector('[data-role="centerSubtitle"]').addEventListener("click", async () => {
     subtitlePosition = {
       ...subtitlePosition,
@@ -1010,6 +1114,22 @@ function removeBadge() {
   activeCueIndex = -1;
 }
 
+async function setVerticalPosition(value) {
+  subtitlePosition = {...subtitlePosition, topPercent:clamp(Math.round(value), 8, 92)};
+  const subtitle = document.getElementById(SUBTITLE_ID);
+  if (subtitle) applySubtitlePosition(subtitle);
+  syncVerticalPosition();
+  await saveSubtitlePosition();
+}
+
+function syncVerticalPosition() {
+  const panel = document.getElementById(SETTINGS_MODAL_ID);
+  if (!panel) return;
+  const top = Math.round(subtitlePosition.topPercent);
+  panel.querySelector('[data-role="vertical"]').value = String(top);
+  panel.querySelector('[data-role="verticalValue"]').textContent = top + "%";
+}
+
 function applySubtitlePosition(subtitle) {
   subtitle.style.left = `${subtitlePosition.leftPercent}%`;
   subtitle.style.top = `${subtitlePosition.topPercent}%`;
@@ -1074,6 +1194,7 @@ function attachSubtitleDrag(subtitle, player) {
     if (!subtitleDrag || subtitleDrag.pointerId !== event.pointerId) return;
     subtitle.releasePointerCapture(event.pointerId);
     subtitleDrag = null;
+    syncVerticalPosition();
     await saveSubtitlePosition();
   });
 
@@ -1121,6 +1242,7 @@ async function saveManualSubtitle(videoId, payload) {
 
 async function loadManualSubtitleForVideo(videoId) {
   const subtitles = await getManualSubtitles();
+  if (videoId !== extractVideoIdFromLocation() || liveSession) return true;
   const manualSubtitle = subtitles[videoId];
   if (!manualSubtitle?.text) return false;
 
@@ -1181,6 +1303,8 @@ async function loadManualSrtFromInput(file, options = {}) {
       name: file.name,
       text
     });
+    if (videoId !== extractVideoIdFromLocation()) return;
+    resetLive();
     setSubtitleCues(cues, videoId);
     ensureSubtitle();
     flashSrtButton(triggerButton, `Loaded ${cues.length}`);
@@ -1194,9 +1318,11 @@ async function loadSubtitleForVideo(videoId) {
   if (loadedSubtitleVideoId === videoId) return;
 
   const hasManualSubtitle = await loadManualSubtitleForVideo(videoId);
-  if (hasManualSubtitle) return;
-
-  setSubtitleCues([], videoId);
+  if (hasManualSubtitle || liveSession || videoId !== extractVideoIdFromLocation()) return;
+  if (!/^[\w-]{11}$/.test(videoId)) return;
+  const session = {id:videoId, running:false, cursor:0, cues:[]};
+  liveSession = session;
+  await pollLive(session, "restore");
 }
 
 function ensureSubtitle() {
@@ -1212,6 +1338,7 @@ function ensureSubtitle() {
   if (!subtitle) {
     subtitle = document.createElement("div");
     subtitle.id = SUBTITLE_ID;
+    activeCueIndex = -1;
     player.appendChild(subtitle);
   }
 
@@ -1243,6 +1370,8 @@ function detect() {
   const videoId = extractVideoIdFromLocation();
   if (videoId === lastVideoId) return;
 
+  resetLive();
+  setSubtitleCues([], "");
   lastVideoId = videoId;
   if (videoId) {
     updateBadge(videoId);
